@@ -84,6 +84,7 @@ struct ItemGrid: View {
                     .shadow(color: style.textShadow, radius: 2, y: 1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
+                    ScrollViewReader { proxy in
                     ScrollView(.vertical) {
                         LazyVGrid(
                             columns: Array(repeating: GridItem(.fixed(metrics.cell), spacing: 0), count: metrics.columns),
@@ -109,6 +110,11 @@ struct ItemGrid: View {
                             LinearGradient(colors: [.black, .black.opacity(reservedBottom > 0 ? 0 : 1)], startPoint: .top, endPoint: .bottom)
                                 .frame(height: GridMetrics.bottomPadding)
                         }
+                    }
+                    // A tile partly out of view comes into view for its name to be typed.
+                    .onChange(of: coordinator.renamingItemID) { _, id in
+                        if let id, items.contains(where: { $0.id == id }) { proxy.scrollTo(id) }
+                    }
                     }
                     .onPreferenceChange(TileFramesKey.self) { coordinator.tileFrames[fence.id] = $0 }
                 }
@@ -136,7 +142,9 @@ struct ItemTile: View {
                 .padding(3)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(selected ? 0.22 : 0)))
                 .padding(-3)
-            if metrics.showLabels {
+            if renaming {
+                renameField
+            } else if metrics.showLabels {
                 Text(item.displayName)
                     .font(.system(size: metrics.label))
                     .foregroundStyle(selected ? .white : style.bodyText)
@@ -157,10 +165,25 @@ struct ItemTile: View {
                 item: item,
                 fenceID: fenceID,
                 iconSize: metrics.icon,
+                showsLabel: metrics.showLabels || renaming,
+                renaming: renaming,
                 toolTip: toolTip(exists: exists),
                 coordinator: coordinator
             )
         }
+    }
+
+    private var renaming: Bool { coordinator.renamingItemID == item.id }
+
+    /// The label as a text field: the name Finder would show for editing, selected up to its
+    /// extension. Two lines tall, like the label, so the grid doesn't shift.
+    private var renameField: some View {
+        let name = coordinator.renameDraft ?? (item.isFile ? item.url.lastPathComponent : item.displayName)
+        let selection = ItemRename.selectionRange(in: name, isFolder: item.isFile && FolderDrop.isFolder(item.path))
+        return RenameField(
+            itemID: item.id, text: name, selection: selection, fontSize: metrics.label, style: style, coordinator: coordinator
+        )
+        .frame(width: max(metrics.cell - 8, 20), height: (metrics.label * 1.25).rounded(.up) * 2 + 4)
     }
 
     private func toolTip(exists: Bool) -> String {

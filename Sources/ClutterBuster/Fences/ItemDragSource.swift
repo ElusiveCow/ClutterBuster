@@ -14,6 +14,10 @@ struct ItemDragSource: NSViewRepresentable {
     let item: FenceItem
     let fenceID: UUID
     let iconSize: CGFloat
+    /// Whether the tile shows its name, below the icon.
+    let showsLabel: Bool
+    /// Whether the name is being edited, which leaves clicks on it to the text field.
+    let renaming: Bool
     let toolTip: String
     let coordinator: FenceCoordinator
 
@@ -31,6 +35,8 @@ struct ItemDragSource: NSViewRepresentable {
         view.item = item
         view.fenceID = fenceID
         view.iconSize = iconSize
+        view.showsLabel = showsLabel
+        view.renaming = renaming
         view.coordinator = coordinator
         view.toolTip = toolTip
         view.isFolder = item.isFile && FolderDrop.isFolder(item.path)
@@ -42,6 +48,9 @@ final class ItemDragView: NSView, NSDraggingSource {
     var item: FenceItem?
     var fenceID: UUID?
     var iconSize: CGFloat = 48
+    var showsLabel = true
+    /// While the name is edited in a text field under this view, clicks on the name go to it.
+    var renaming = false
     weak var coordinator: FenceCoordinator?
     /// Only folder tiles take drops. Anywhere else in the fence a drop adds to the fence.
     var isFolder = false {
@@ -60,9 +69,25 @@ final class ItemDragView: NSView, NSDraggingSource {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// The part of the tile below the icon, where its name is.
+    private func isOnName(_ point: NSPoint) -> Bool {
+        let fromTop = isFlipped ? point.y : bounds.height - point.y
+        return fromTop > iconSize + 6
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if renaming, isOnName(convert(point, from: superview)) { return nil }
+        return super.hitTest(point)
+    }
+
+    /// Whether the item was already selected when the mouse went down, since a click on the
+    /// name of a selected item starts renaming it.
+    private var wasSelected = false
+
     override func mouseDown(with event: NSEvent) {
         mouseDownEvent = event
         isDragging = false
+        wasSelected = item.map { coordinator?.selectedItemID == $0.id } ?? false
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -70,6 +95,7 @@ final class ItemDragView: NSView, NSDraggingSource {
         let distance = hypot(event.locationInWindow.x - down.locationInWindow.x, event.locationInWindow.y - down.locationInWindow.y)
         guard distance > 4 else { return }
         isDragging = true
+        coordinator?.cancelScheduledRename()
         Log.write("drag start: \"\(item.finderName)\"")
 
         let payload = ItemDragPayload(item: item)
@@ -92,6 +118,11 @@ final class ItemDragView: NSView, NSDraggingSource {
             coordinator?.open(item, in: fenceID)
         } else {
             coordinator?.selectedItemID = item.id
+            // A click on the name of an item that was selected already renames it, once it's
+            // clear that no second click is coming to open it.
+            if wasSelected, showsLabel, isOnName(convert(event.locationInWindow, from: nil)), coordinator?.canRename(item) == true {
+                coordinator?.scheduleRename(of: item.id)
+            }
         }
     }
 
@@ -227,13 +258,16 @@ final class ItemDragView: NSView, NSDraggingSource {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let item else { return nil }
         let menu = NSMenu()
+        menu.autoenablesItems = false
         switch item.kind {
         case .file:
             menu.addItem(withTitle: "Open", action: #selector(openItem), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Show in Finder", action: #selector(revealItem), keyEquivalent: "").target = self
+            addRename(to: menu, item)
         case .link:
             menu.addItem(withTitle: "Open in Browser", action: #selector(openItem), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Edit Link…", action: #selector(editLink), keyEquivalent: "").target = self
+            addRename(to: menu, item)
             menu.addItem(withTitle: "Copy Link", action: #selector(copyLink), keyEquivalent: "").target = self
         case .note:
             menu.addItem(withTitle: "Edit Note…", action: #selector(openItem), keyEquivalent: "").target = self
@@ -244,6 +278,19 @@ final class ItemDragView: NSView, NSDraggingSource {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Remove from Fence", action: #selector(removeItem), keyEquivalent: "").target = self
         return menu
+    }
+
+    /// Rename for files, folders and links; an installed app has it greyed out.
+    private func addRename(to menu: NSMenu, _ item: FenceItem) {
+        let rename = menu.addItem(withTitle: "Rename", action: #selector(renameItem), keyEquivalent: "")
+        rename.target = self
+        rename.isEnabled = coordinator?.canRename(item) == true
+    }
+
+    @objc private func renameItem() {
+        guard let item else { return }
+        // Let the menu finish closing first, so it doesn't take the focus back.
+        DispatchQueue.main.async { [weak coordinator] in coordinator?.startRename(item.id) }
     }
 
     @objc private func openItem() {

@@ -152,7 +152,7 @@ extension FenceCoordinator {
     /// its Desktop position, and its hidden file's ledger entry and flag move with it. A move
     /// to another folder makes it a plain reference: a hidden Desktop file is let go (it isn't
     /// on the Desktop any more), and a file that arrived on the Desktop is hidden like the rest.
-    private func follow(_ item: FenceItem, in fenceID: UUID, to url: URL, moved: Bool, reason: String) {
+    func follow(_ item: FenceItem, in fenceID: UUID, to url: URL, moved: Bool, reason: String) {
         guard let fence = store.fence(fenceID) else { return }
         let old = item.path
         let new = url.standardizedFileURL.path
@@ -180,7 +180,7 @@ extension FenceCoordinator {
         }
         if revealed.remove(old) != nil, !moved { revealed.insert(new) }
         let what = moved ? "moved to \"\(url.deletingLastPathComponent().path)\" as" : "renamed"
-        Log.write("tracker: \"\((old as NSString).lastPathComponent)\" was \(what) \"\(url.lastPathComponent)\"; its item in \"\(fence.title)\" follows\(ledgered ? (moved ? ", and it's no longer hidden" : ", and stays hidden") : "") (\(reason))")
+        Log.write("follow: \"\((old as NSString).lastPathComponent)\" was \(what) \"\(url.lastPathComponent)\"; its item in \"\(fence.title)\" follows\(ledgered ? (moved ? ", and it's no longer hidden" : ", and stays hidden") : "") (\(reason))")
         // Hidden again if it was on the Desktop but visible, as after a rename while the app
         // wasn't running; a file already hidden by us stays so.
         hide([updated])
@@ -198,6 +198,12 @@ extension FenceCoordinator {
         let parent = item.url.deletingLastPathComponent().path
         guard !Self.fileExists(item.path), Self.fileExists(parent) else {
             Log.write("  not undoable: its old place is taken")
+            return
+        }
+        // macOS keeps the Trash closed to apps without Full Disk Access, and an undo that can only
+        // fail is worse than none. (The file can still go back with Finder's Put Back.)
+        guard canOpenTrash(trashURL.deletingLastPathComponent()) else {
+            Log.write("  not undoable: the Trash is closed to Clutter Buster (no Full Disk Access)")
             return
         }
         let name = Self.quoted(item.finderName)

@@ -31,6 +31,10 @@ final class DesktopLevelWindow: NSWindow {
 
     /// Called for every mouse-down in the fence, before it's handled.
     var onMouseDown: (() -> Void)?
+    /// Called for every mouse-down in the fence with its event, before it's handled.
+    var onMouseDownEvent: ((NSEvent) -> Void)?
+    /// Called for Return while no text is being edited. Returns false if it did nothing.
+    var onReturn: (() -> Bool)?
     /// Called for Command-V while no text is being edited. Returns false if nothing was pasted.
     var onPaste: (() -> Bool)?
     /// Called for Command-Z while no text is being edited, which undoes its own typing
@@ -39,10 +43,20 @@ final class DesktopLevelWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown: onMouseDown?()
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            // First, so a name being typed is committed before the click does anything.
+            onMouseDownEvent?(event)
+            onMouseDown?()
         default: break
         }
         super.sendEvent(event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        // Return and keypad Enter rename the selected item, as in Finder.
+        if event.keyCode == 36 || event.keyCode == 76, modifiers.isEmpty, !(firstResponder is NSText), onReturn?() == true { return }
+        super.keyDown(with: event)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -84,6 +98,8 @@ final class FenceWindowController {
             .environmentObject(coordinator)
         window.contentView = FirstMouseHostingView(rootView: root)
         window.onMouseDown = { [weak coordinator] in coordinator?.raise(fenceID) }
+        window.onMouseDownEvent = { [weak coordinator] event in coordinator?.fenceMouseDown(event) }
+        window.onReturn = { [weak coordinator] in coordinator?.renameSelectedItem(in: fenceID) ?? false }
         window.onPaste = { [weak coordinator] in coordinator?.paste(into: fenceID) ?? false }
         window.onUndo = { [weak coordinator] in coordinator?.undoLast() ?? false }
     }

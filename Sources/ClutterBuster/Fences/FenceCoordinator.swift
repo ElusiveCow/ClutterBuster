@@ -36,6 +36,18 @@ final class FenceCoordinator: ObservableObject {
     /// The file each item's path held when it was last looked at, to notice a file swapped for
     /// another under the same name.
     var itemInodes: [UUID: UInt64] = [:]
+    /// The item whose name is being edited in its tile, and the text it starts with when that
+    /// isn't its name, as after a name that couldn't be used.
+    @Published var renamingItemID: UUID?
+    var renameDraft: String?
+    /// The text field renaming an item, so a click inside it isn't a click away.
+    weak var renameField: NSView?
+    /// Waits about a second after a click on a selected item's name before it starts editing.
+    var renameClickWork: DispatchWorkItem?
+    /// Asks whether to change a file's extension, for the Use .xyz question. Replaced in tests.
+    var askExtensionChange: (ItemRename.ExtensionChange) -> ExtensionChoice = FenceCoordinator.showExtensionAlert
+    /// Whether the Trash folder a file went to can be opened by this app. Replaced in tests.
+    var canOpenTrash: (URL) -> Bool = { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) != nil }
     /// Shows why something with a file couldn't be done. Replaced in tests.
     var showProblem: (_ message: String, _ detail: String) -> Void = FenceCoordinator.showProblemAlert
     /// The folder tile a drag is over, highlighted like a Finder drop target.
@@ -174,6 +186,8 @@ final class FenceCoordinator: ObservableObject {
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.commitRename()
+                self?.cancelScheduledRename()
                 self?.selectedItemID = nil
                 self?.lowerRaisedFence()
             }
@@ -448,6 +462,7 @@ final class FenceCoordinator: ObservableObject {
             setup?.finish()
             lowerRaisedFence()
             closeSettings()
+            commitRename()
             selectedItemID = nil
             restoreAllToDesktop()
             for controller in controllers.values { controller.window.orderOut(nil) }
@@ -486,6 +501,7 @@ final class FenceCoordinator: ObservableObject {
 
     func lowerRaisedFence() {
         guard let id = raisedFenceID else { return }
+        commitRename()
         raisedFenceID = nil
         raisedOutsideClicks.stop()
         if settingsFenceID == id { closeSettings() }

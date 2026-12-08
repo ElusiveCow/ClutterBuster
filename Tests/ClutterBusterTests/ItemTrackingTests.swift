@@ -51,6 +51,7 @@ final class ItemTrackingTests: XCTestCase {
         let fence = Fence(title: "CB TEST", frame: CGRect(x: 0, y: 0, width: 400, height: 300), color: .slate, iconsPerRow: 4)
         store.add(fence)
         coordinator.showProblem = { _, _ in }
+        coordinator.canOpenTrash = { _ in true }
         return Setup(coordinator: coordinator, store: store, ledger: ledger, fenceID: fence.id, tabID: fence.tabs[0].id)
     }
 
@@ -288,6 +289,25 @@ final class ItemTrackingTests: XCTestCase {
         let items = setup.store.fence(setup.fenceID)!.items
         XCTAssertEqual(items.map(\.path), [path(before), path(file)], "and the item is back in its place")
         XCTAssertNotNil(items[1].bookmark)
+    }
+
+    func testNoUndoIsOfferedWhenTheTrashIsClosedToTheApp() throws {
+        let setup = makeSetup()
+        setup.coordinator.canOpenTrash = { _ in false }
+        let file = try makeFile("CBRenameTest-closed-\(UUID().uuidString).txt")
+        let item = addItem(setup, file)
+        var trashed: NSURL?
+        do {
+            try FileManager.default.trashItem(at: file, resultingItemURL: &trashed)
+        } catch {
+            throw XCTSkip("couldn't move a test file to the Trash: \(error)")
+        }
+        defer {
+            if let trashed, FileManager.default.fileExists(atPath: (trashed as URL).path) { try? FileManager.default.removeItem(at: trashed as URL) }
+        }
+        setup.coordinator.followMissingItems(reason: "test", immediate: true)
+        XCTAssertNil(current(setup, item), "a trashed file still leaves the fence")
+        XCTAssertTrue(setup.coordinator.undoHistory.entries.isEmpty, "but an undo that can only fail isn't offered")
     }
 
     func testUndoOfATrashedItemFailsGracefullyWhenSomethingIsInTheWay() throws {
