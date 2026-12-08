@@ -41,6 +41,17 @@ enum DragTargets {
         return name
     }
 
+    /// What stops an item dropped on a target from being put back on the desktop: anything
+    /// but the bare desktop itself. Clutter Buster's own windows are handled before this.
+    static func desktopBlocker(for target: DragTarget) -> String? {
+        switch target {
+        case .clutterBuster: nil
+        case .finder("the desktop"): nil
+        case .finder(let place): place
+        case .app(let name): "\(name)'s window"
+        }
+    }
+
     /// Classifies `point` against `windows`, listed front to back. All geometry is in points
     /// with the origin at the top-left of the main display.
     /// - `screens`: each display's frame.
@@ -52,6 +63,9 @@ enum DragTargets {
         guard openAreas.contains(where: { $0.contains(point) }) else { return .finder("the Dock or menu bar") }
         for window in windows where window.bounds.contains(point) && window.alpha > 0 {
             if window.layer >= draggingLayer || window.owner == "Window Server" { continue }
+            // Stage Manager's strip and its overlays only get in the way of a drag; the
+            // windows it shows are the apps' own, at layer 0.
+            if window.owner == "WindowManager", window.layer > 0 { continue }
             // The Dock, Stage Manager and the screenshot tools own invisible full-screen
             // windows above app windows that drops pass through.
             if window.layer > 0, screens.contains(where: { window.bounds.contains($0) }) { continue }

@@ -215,6 +215,24 @@ final class DragTargetTests: XCTestCase {
         XCTAssertEqual(classify(CGPoint(x: 1050, y: 900), overlays + [safari, finderBehind] + desktop), .finder("a Finder window"))
     }
 
+    /// WindowManager's layer 18 overlay covered the whole desktop in the log of a drop that was
+    /// refused as "covered by WindowManager's window".
+    func testWindowManagerOverlayDoesNotBlockTheBareDesktop() {
+        let drop = CGPoint(x: 1200, y: 1000)
+        XCTAssertNil(DragTargets.desktopBlocker(for: classify(drop, overlays + desktop)))
+        let strip = DragWindow(pid: 403, owner: "WindowManager", layer: 18, bounds: CGRect(x: 0, y: 39, width: 150, height: 1130))
+        XCTAssertNil(DragTargets.desktopBlocker(for: classify(CGPoint(x: 80, y: 600), [strip] + desktop)), "the Stage Manager strip")
+    }
+
+    func testRealWindowsStillBlockTheDesktopDrop() {
+        let safari = DragWindow(pid: 500, owner: "Safari", layer: 0, bounds: CGRect(x: 100, y: 300, width: 900, height: 700))
+        let finderWindow = DragWindow(pid: finder, owner: "Finder", layer: 0, bounds: CGRect(x: 1100, y: 600, width: 500, height: 400))
+        let windows = overlays + [safari, finderWindow] + desktop
+        XCTAssertEqual(DragTargets.desktopBlocker(for: classify(CGPoint(x: 500, y: 600), windows)), "Safari's window")
+        XCTAssertEqual(DragTargets.desktopBlocker(for: classify(CGPoint(x: 1300, y: 800), windows)), "a Finder window")
+        XCTAssertEqual(DragTargets.desktopBlocker(for: classify(CGPoint(x: 20, y: 600), windows)), "the Dock or menu bar")
+    }
+
     func testFullScreenAppIsStillAnApp() {
         let chrome = DragWindow(pid: 501, owner: "Google Chrome", layer: 0, bounds: screen)
         XCTAssertEqual(classify(CGPoint(x: 900, y: 600), overlays + [chrome] + desktop), .app("Google Chrome"))

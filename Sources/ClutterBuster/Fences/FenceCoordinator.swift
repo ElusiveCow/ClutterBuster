@@ -1683,26 +1683,11 @@ final class FenceCoordinator: ObservableObject {
     }
 
     /// Describes what covers `point` (Cocoa screen coordinates), or nil if it's open desktop.
-    /// The Dock and screenshot tools own invisible full-screen windows at level 20 and above,
-    /// so only ordinary app window levels count; the Dock and menu bar are excluded by each
-    /// screen's visible frame instead.
+    /// It uses the same classification as a drag into another app, which ignores the invisible
+    /// full-screen windows that the Dock, screenshot tools and WindowManager (Stage Manager and
+    /// "click the wallpaper to reveal the desktop") put over the desktop during a drag.
     private func desktopBlocker(at point: CGPoint) -> String? {
-        guard NSScreen.screens.contains(where: { $0.visibleFrame.contains(point) }) else { return "the menu bar or Dock" }
-        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
-        let topLeftPoint = CGPoint(x: point.x, y: mainHeight - point.y)
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let appLevels = Int(CGWindowLevelForKey(.normalWindow))..<Int(CGWindowLevelForKey(.dockWindow))
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        for info in windows {
-            guard let layer = info[kCGWindowLayer as String] as? Int, appLevels.contains(layer),
-                  (info[kCGWindowOwnerPID as String] as? Int32) != ownPID,
-                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                  let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: boundsInfo),
-                  bounds.contains(topLeftPoint) else { continue }
-            return "\(info[kCGWindowOwnerName as String] as? String ?? "another app")'s window (layer \(layer))"
-        }
-        return nil
+        DragTargets.desktopBlocker(for: DragTargets.at(point))
     }
 
     /// Keeps enough of a fence's title bar on a screen to grab it, moving it onto the
