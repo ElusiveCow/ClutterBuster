@@ -27,6 +27,17 @@ final class FenceCoordinator: ObservableObject {
     @Published private(set) var interacting: Set<UUID> = []
     /// The item tile last clicked once, shown highlighted like a selected Finder icon.
     @Published var selectedItemID: UUID?
+    /// Finds fenced files that were renamed or moved, so their items follow them.
+    let tracker = ItemTracker()
+    /// When each fenced file was first found missing, and when its bookmark last failed to
+    /// find it. See `followMissingItems`.
+    var itemMissingSince: [UUID: Date] = [:]
+    var itemLostAt: [UUID: Date] = [:]
+    /// The file each item's path held when it was last looked at, to notice a file swapped for
+    /// another under the same name.
+    var itemInodes: [UUID: UInt64] = [:]
+    /// Shows why something with a file couldn't be done. Replaced in tests.
+    var showProblem: (_ message: String, _ detail: String) -> Void = FenceCoordinator.showProblemAlert
     /// The folder tile a drag is over, highlighted like a Finder drop target.
     @Published var folderDropTargetID: UUID?
     /// Fence items just dropped on a folder tile, which `itemDragEnded` leaves alone.
@@ -77,7 +88,7 @@ final class FenceCoordinator: ObservableObject {
     /// stay visible on the Desktop.
     private(set) var hidesFencedFiles = true
     /// Fenced Desktop files unhidden for Show in Finder, hidden again by `rehideRevealed`.
-    private var revealed: Set<String> = []
+    var revealed: Set<String> = []
     private var revealedAt = Date.distantPast
     private var rehideTimer: Timer?
     private static let migratedKey = "CBMigratedToHiddenFlag"
@@ -141,11 +152,19 @@ final class FenceCoordinator: ObservableObject {
             }
         }
         applyDisplays(reason: "launch", checkHiddenFiles: false)
+        // Before the files are hidden, so a file renamed or moved while the app wasn't running
+        // is found where it is now.
+        backfillBookmarks()
+        _ = followMissingItems(reason: "launch", immediate: true)
         reconcileHiddenFiles()
         for fence in store.fences { openWindow(for: fence) }
         spacesObserver = store.$fences.receive(on: DispatchQueue.main).sink { [weak self] fences in
-            MainActor.assumeIsolated { self?.applySpaces(fences) }
+            MainActor.assumeIsolated {
+                self?.applySpaces(fences)
+                self?.tracker.fencesChanged()
+            }
         }
+        startTracking()
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -163,8 +182,10 @@ final class FenceCoordinator: ObservableObject {
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                guard let self else { return }
+                self.tracker.checkNow(reason: "Clutter Buster became active", immediate: true)
                 // Revealing can briefly bounce focus back here before Finder takes it.
-                guard let self, Date().timeIntervalSince(self.revealedAt) > 2 else { return }
+                guard Date().timeIntervalSince(self.revealedAt) > 2 else { return }
                 self.rehideRevealed(because: "Clutter Buster became active")
             }
         }
@@ -695,7 +716,7 @@ final class FenceCoordinator: ObservableObject {
             let original = DesktopIconService.isOnDesktop(url)
                 ? (originalFromOtherFence ?? positions[url.lastPathComponent])
                 : nil
-            let item = FenceItem(path: path, originalDesktopPosition: original, tabID: tabID)
+            let item = FenceItem(path: path, originalDesktopPosition: original, bookmark: ItemBookmark.make(for: url), tabID: tabID)
             store.update(id) { $0.items.append(item) }
             added.append(item)
         }
@@ -941,7 +962,7 @@ final class FenceCoordinator: ObservableObject {
     static func quoted(_ text: String) -> String { "\u{201C}\(text)\u{201D}" }
 
     /// Adds an action to the undo history and shows its toast.
-    private func recordUndo(
+    func recordUndo(
         _ name: String, toast: UndoHistory.Toast? = nil, discard: @escaping () -> Void = {},
         undo: @escaping (FenceCoordinator) -> Void
     ) {
@@ -1006,7 +1027,7 @@ final class FenceCoordinator: ObservableObject {
 
     /// Puts an item back at its old place in a fence's manual order and in its old tab,
     /// taking it out of wherever it is now, and hides its Desktop file again.
-    private func putBack(_ item: FenceItem, at index: Int, into id: UUID) {
+    func putBack(_ item: FenceItem, at index: Int, into id: UUID) {
         guard let fence = store.fence(id) else {
             Log.write("  \"\(item.finderName)\" had nowhere to go back to: its fence is gone")
             return
@@ -1020,11 +1041,27 @@ final class FenceCoordinator: ObservableObject {
 
     /// The items that can go back in a fence: links, notes and Shortcuts, and files that
     /// are still there. The others are logged and left out.
-    private func restorable(_ items: [FenceItem]) -> [FenceItem] {
-        items.filter { item in
-            guard item.isFile, !FileManager.default.fileExists(atPath: item.path) else { return true }
-            Log.write("  skipped \"\(item.finderName)\": it's no longer at \(item.path)")
-            return false
+    func restorable(_ items: [FenceItem]) -> [FenceItem] {
+        items.compactMap { item in
+            guard item.isFile else { return item }
+            var item = item
+            if !Self.fileExists(item.path) {
+                // It may have been renamed or moved since the item left.
+                switch item.bookmark.map({ ItemBookmark.follow($0, from: item.path).outcome }) {
+                case .renamed(let url)?:
+                    item.path = url.path
+                case .moved(let url)?:
+                    item.path = url.path
+                    item.originalDesktopPosition = nil
+                default:
+                    Log.write("  skipped \"\(item.finderName)\": it's no longer at \(item.path)")
+                    return nil
+                }
+                item.bookmark = ItemBookmark.make(for: item.url) ?? item.bookmark
+            } else if item.bookmark == nil {
+                item.bookmark = ItemBookmark.make(for: item.url)
+            }
+            return item
         }
     }
 

@@ -12,10 +12,16 @@ final class DesktopIconService {
         url.deletingLastPathComponent().standardizedFileURL.path == desktopURL.standardizedFileURL.path
     }
 
-    let hiddenFiles = HiddenFiles()
+    let hiddenFiles: HiddenFiles
     var onAccessDenied: () -> Void = {}
 
     private let queue = DispatchQueue(label: "com.elusivecow.ClutterBuster.finder")
+
+    /// Tests pass a ledger of their own.
+    init(hiddenFiles: HiddenFiles? = nil) {
+        self.hiddenFiles = hiddenFiles ?? HiddenFiles()
+    }
+
     // MARK: Geometry
 
     var iconSize: CGFloat { finderViewSetting("iconSize") ?? 64 }

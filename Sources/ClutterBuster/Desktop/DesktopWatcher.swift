@@ -21,6 +21,11 @@ final class DesktopWatcher {
     var isFenced: (String) -> Bool = { _ in false }
     /// New items that have finished saving, a batch at a time.
     var onNewFiles: ([URL]) -> Void = { _ in }
+    /// Called before the first look at an item that isn't known, so fenced files that were
+    /// renamed or moved here are followed first and `isFenced` knows their new paths. Returns
+    /// true while a missing fenced file is still settling, which holds the new item back for
+    /// another look.
+    var beforeNewItems: () -> Bool = { false }
 
     /// How long a path counts as put there by Clutter Buster after it hides, unhides or
     /// places it.
@@ -33,7 +38,12 @@ final class DesktopWatcher {
     static let goneGrace: TimeInterval = 30
     static let giveUpAfter: TimeInterval = 15 * 60
 
-    private let folder = DesktopIconService.desktopURL.standardizedFileURL
+    private let folder: URL
+
+    /// Watches the Desktop, or another folder for tests.
+    init(folder: URL = DesktopIconService.desktopURL) {
+        self.folder = folder.standardizedFileURL
+    }
 
     private struct Entry {
         var inode: UInt64
@@ -98,6 +108,12 @@ final class DesktopWatcher {
         self.stream = stream
         Log.write("new files: watching the Desktop, \(known.count) item(s) there at launch (\(Int(Date().timeIntervalSince(now) * 1000)) ms)")
     }
+
+    /// Scans now rather than after the usual wait. For tests.
+    func scanNow() { scan() }
+
+    /// How many new items are still being saved. For tests.
+    var pendingCount: Int { pending.count }
 
     func stop() {
         guard let stream else { return }
@@ -172,6 +188,12 @@ final class DesktopWatcher {
             pending[name] = nil
         }
 
+        // A file moved here from elsewhere in a fence, or renamed here, isn't new: its item
+        // follows it before anything here is judged.
+        let unknown = present.filter { known[$0] == nil && pending[$0] == nil }
+        let waiting = !unknown.isEmpty && beforeNewItems()
+        if waiting { scheduleScan(after: ItemTracker.settleTime + 0.2) }
+
         var ready: [URL] = []
         for name in present.sorted() {
             if var entry = known[name] {
@@ -183,6 +205,7 @@ final class DesktopWatcher {
                 }
                 continue
             }
+            if waiting, unknown.contains(name) { continue }
             if let url = evaluate(name, now: now) { ready.append(url) }
         }
         if !pending.isEmpty { scheduleScan(after: 0.5) }

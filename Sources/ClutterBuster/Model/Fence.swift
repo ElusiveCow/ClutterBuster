@@ -36,6 +36,9 @@ struct FenceItem: Codable, Identifiable {
     /// Finder position the icon had when it joined a fence, where it goes back when it leaves
     /// or the app quits. Nil for items that aren't on the Desktop.
     var originalDesktopPosition: CGPoint?
+    /// A bookmark to the file, so the item can follow it when it's renamed or moved. Only
+    /// file items have one, and layouts from before it lack it. See `ItemBookmark`.
+    var bookmark: Data?
     var addedAt = Date()
     /// The tab the item is shown in. Older layouts lack it; `Fence` assigns the first tab.
     var tabID: UUID?
@@ -142,6 +145,7 @@ extension FenceItem {
         }
         path = try container.decodeIfPresent(String.self, forKey: .path) ?? ""
         originalDesktopPosition = try container.decodeIfPresent(CGPoint.self, forKey: .originalDesktopPosition)
+        bookmark = try container.decodeIfPresent(Data.self, forKey: .bookmark)
         addedAt = try container.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
         tabID = try container.decodeIfPresent(UUID.self, forKey: .tabID)
         title = try container.decodeIfPresent(String.self, forKey: .title)

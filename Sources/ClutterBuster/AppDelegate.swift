@@ -77,6 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self?.store.fences.contains { $0.items.contains { $0.path == path } } ?? false
         }
         watcher.onNewFiles = { [weak autoFiler] urls in autoFiler?.handle(urls) }
+        // A renamed or moved fenced file must never look new, so its item follows it first.
+        watcher.beforeNewItems = { [weak self] in
+            self?.coordinator.tracker.checkNow(reason: "the Desktop has a new item") ?? false
+        }
         watcher.start()
 
         if let demoPath = UserDefaults.standard.string(forKey: "CBDemoPath") {
@@ -102,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         watcher.stop()
+        coordinator.tracker.stop()
         newFilePrompt.leave(reason: "Clutter Buster quit")
         coordinator.saveStickyNotes()
         coordinator.restoreAllToDesktop()

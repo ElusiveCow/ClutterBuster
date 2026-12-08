@@ -23,12 +23,17 @@ final class HiddenFiles {
     private let fileURL: URL
     private var recentChanges: [String: Date] = [:]
 
-    init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ClutterBuster", isDirectory: true)
-        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        fileURL = support.appendingPathComponent("hidden.json")
-        if let data = try? Data(contentsOf: fileURL), let saved = try? JSONDecoder().decode([String].self, from: data) {
+    /// With `fileURL`, the ledger is kept there instead of in Application Support, as tests do.
+    init(fileURL: URL? = nil) {
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("ClutterBuster", isDirectory: true)
+            try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+            self.fileURL = support.appendingPathComponent("hidden.json")
+        }
+        if let data = try? Data(contentsOf: self.fileURL), let saved = try? JSONDecoder().decode([String].self, from: data) {
             paths = Set(saved)
         }
     }
@@ -94,6 +99,36 @@ final class HiddenFiles {
         save()
         finish(unhidden, notification: .clutterBusterDidUnhideFiles)
         return unhidden
+    }
+
+    /// A file Clutter Buster hid was renamed: its ledger entry moves to the new path. The hidden
+    /// flag is on the file, so it travels by itself. Returns false if `old` wasn't in the ledger.
+    @discardableResult
+    func rename(from old: String, to new: String) -> Bool {
+        let old = URL(fileURLWithPath: old).standardizedFileURL.path
+        let new = URL(fileURLWithPath: new).standardizedFileURL.path
+        guard paths.contains(old) else { return false }
+        if old != new {
+            paths.remove(old)
+            paths.insert(new)
+            save()
+        }
+        return true
+    }
+
+    /// A file Clutter Buster hid has left the Desktop for `url`, or the Trash: it's forgotten,
+    /// and its hidden flag is cleared where it is now, so it doesn't stay invisible there.
+    /// Returns false if `old` wasn't in the ledger, in which case the file is left alone.
+    @discardableResult
+    func release(_ old: String, nowAt url: URL) -> Bool {
+        let old = URL(fileURLWithPath: old).standardizedFileURL.path
+        guard paths.contains(old) else { return false }
+        paths.remove(old)
+        save()
+        if FileManager.default.fileExists(atPath: url.path), Self.isHidden(url), !setHidden(url, false) {
+            Log.write("hidden flag: \"\(url.lastPathComponent)\" left the Desktop but is still hidden")
+        }
+        return true
     }
 
     /// True for a few seconds after Clutter Buster hides or unhides `path`, for watchers that
