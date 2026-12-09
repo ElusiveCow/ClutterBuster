@@ -48,6 +48,18 @@ enum FinderScript {
         return nil
     }
 
+    /// Opens Finder's own Get Info window for a file or folder and brings Finder forward.
+    static func showInfo(of path: String) -> Failure? {
+        let source = """
+        tell application "Finder"
+            open information window of (POSIX file \(quoted(path)) as alias)
+            activate
+        end tell
+        """
+        if case .failure(let failure) = run(source) { return failure }
+        return nil
+    }
+
     private static func quoted(_ text: String) -> String {
         "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }

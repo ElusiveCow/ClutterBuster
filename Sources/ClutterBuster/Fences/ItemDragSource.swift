@@ -60,6 +60,8 @@ final class ItemDragView: NSView, NSDraggingSource {
         }
     }
 
+    /// The file menu on screen, kept here because menu items don't keep their targets alive.
+    private var fileMenu: FileItemMenu?
     private var mouseDownEvent: NSEvent?
     private var isDragging = false
     private var payload: ItemDragPayload?
@@ -257,13 +259,17 @@ final class ItemDragView: NSView, NSDraggingSource {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let item else { return nil }
+        // Files and folders get the Finder-style menu; the others keep their own.
+        if item.kind == .file {
+            let fileMenu = FileItemMenu(item: item, fenceID: fenceID, coordinator: coordinator, tile: self)
+            self.fileMenu = fileMenu
+            return fileMenu.makeMenu()
+        }
         let menu = NSMenu()
         menu.autoenablesItems = false
         switch item.kind {
         case .file:
-            menu.addItem(withTitle: "Open", action: #selector(openItem), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Show in Finder", action: #selector(revealItem), keyEquivalent: "").target = self
-            addRename(to: menu, item)
+            break
         case .link:
             menu.addItem(withTitle: "Open in Browser", action: #selector(openItem), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Edit Link…", action: #selector(editLink), keyEquivalent: "").target = self
@@ -314,11 +320,6 @@ final class ItemDragView: NSView, NSDraggingSource {
         guard let item else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(item.text ?? "", forType: .string)
-    }
-
-    @objc private func revealItem() {
-        guard let item else { return }
-        coordinator?.revealInFinder(item)
     }
 
     @objc private func removeItem() {

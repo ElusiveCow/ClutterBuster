@@ -188,7 +188,7 @@ extension FenceCoordinator {
 
     /// The item's file is in the Trash: the item leaves the fence, and the file's hidden flag
     /// and ledger entry, if we set them, go. If the file can go back where it was, Undo does that.
-    private func followTrashed(_ item: FenceItem, in fenceID: UUID, to trashURL: URL, reason: String) {
+    func followTrashed(_ item: FenceItem, in fenceID: UUID, to trashURL: URL, reason: String) {
         guard let fence = store.fence(fenceID), let index = fence.items.firstIndex(where: { $0.id == item.id }) else { return }
         store.update(fenceID) { $0.items.removeAll { $0.id == item.id } }
         if selectedItemID == item.id { selectedItemID = nil }

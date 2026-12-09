@@ -64,6 +64,24 @@ final class DesktopIconService {
         unwrap(queue.sync { FinderScript.desktopPositions() })
     }
 
+    /// Opens Finder's Get Info window for `url`. `completion` gets a reason if it couldn't.
+    func showInfo(of url: URL, completion: @escaping (String?) -> Void) {
+        let path = url.path
+        queue.async {
+            let failure = FinderScript.showInfo(of: path)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.handle(failure)
+                    switch failure {
+                    // `handle` has raised the access alert for a missing permission.
+                    case .failed(let message): completion(message)
+                    case .notAuthorized, nil: completion(nil)
+                    }
+                }
+            }
+        }
+    }
+
     private func unwrap(_ result: Result<[String: CGPoint], FinderScript.Failure>) -> [String: CGPoint]? {
         switch result {
         case .success(let positions): return positions

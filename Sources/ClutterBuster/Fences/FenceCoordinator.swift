@@ -50,6 +50,15 @@ final class FenceCoordinator: ObservableObject {
     var canOpenTrash: (URL) -> Bool = { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) != nil }
     /// Shows why something with a file couldn't be done. Replaced in tests.
     var showProblem: (_ message: String, _ detail: String) -> Void = FenceCoordinator.showProblemAlert
+    /// Moves a file to the Trash and returns where it went. Replaced in tests, which keep their files out of the real Trash.
+    var trashFile: (URL) throws -> URL = { url in
+        var result: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &result)
+        return (result as URL?) ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".Trash").appendingPathComponent(url.lastPathComponent)
+    }
+    /// Where Copy and Copy Path put things. Replaced in tests, which must not touch the user's clipboard.
+    var pasteboard: NSPasteboard = .general
     /// The folder tile a drag is over, highlighted like a Finder drop target.
     @Published var folderDropTargetID: UUID?
     /// Fence items just dropped on a folder tile, which `itemDragEnded` leaves alone.
