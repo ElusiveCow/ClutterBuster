@@ -7,7 +7,7 @@ import AppKit
 /// right-click: `ItemDragView` makes a new `FileItemMenu` each time and holds on to it, since
 /// menu items don't keep their targets alive.
 @MainActor
-final class FileItemMenu: NSObject, NSMenuDelegate, @preconcurrency NSSharingServicePickerDelegate, NSSharingServiceDelegate {
+final class FileItemMenu: NSObject, NSMenuDelegate, NSSharingServiceDelegate {
     private let item: FenceItem
     private let fenceID: UUID?
     private weak var coordinator: FenceCoordinator?
@@ -16,10 +16,11 @@ final class FileItemMenu: NSObject, NSMenuDelegate, @preconcurrency NSSharingSer
     private let isFolder: Bool
 
     private var openWithMenu: NSMenu?
-    /// Makes the Share submenu, which macOS fills with the sharing services when it opens.
-    private var picker: NSSharingServicePicker?
+    private var shareMenu: NSMenu?
     /// The apps for Open With, found the first time the submenu opens.
     private(set) var apps: [FenceCoordinator.AppChoice]?
+    /// The sharing services for the Share submenu, found the first time it opens.
+    private(set) var services: [NSSharingService]?
 
     init(item: FenceItem, fenceID: UUID?, coordinator: FenceCoordinator?, tile: NSView?) {
         self.item = item
@@ -60,15 +61,16 @@ final class FileItemMenu: NSObject, NSMenuDelegate, @preconcurrency NSSharingSer
         menu.addItem(.separator())
         add(to: menu, "Copy \(FenceCoordinator.quoted(name))", #selector(copyFile), enabled: availability.copy)
         add(to: menu, "Copy Path", #selector(copyPath), enabled: availability.copyPath)
+        // A list of the sharing services in a submenu, as in Finder. The system's own Share item
+        // here is a "Share…" that opens a picker panel instead, which isn't what Finder's menu has.
+        let share = add(to: menu, "Share", nil, enabled: availability.share)
         if availability.share {
-            // The system's own Share item: its services come from the same source as Finder's, and
-            // it runs them without taking the focus oddly, which a picker popover from a tile does.
-            let picker = NSSharingServicePicker(items: [item.url])
-            picker.delegate = self
-            self.picker = picker
-            menu.addItem(picker.standardShareMenuItem)
-        } else {
-            add(to: menu, "Share", nil, enabled: false)
+            let submenu = NSMenu(title: "Share")
+            submenu.autoenablesItems = false
+            submenu.delegate = self
+            submenu.addItem(withTitle: "Loading\u{2026}", action: nil, keyEquivalent: "").isEnabled = false
+            share.submenu = submenu
+            shareMenu = submenu
         }
         menu.addItem(.separator())
         add(to: menu, "Remove from Fence", #selector(removeFromFence), enabled: availability.removeFromFence)
@@ -89,7 +91,11 @@ final class FileItemMenu: NSObject, NSMenuDelegate, @preconcurrency NSSharingSer
     // MARK: Submenus
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        if menu === openWithMenu { fillOpenWith(menu) }
+        if menu === openWithMenu {
+            fillOpenWith(menu)
+        } else if menu === shareMenu {
+            fillShare(menu)
+        }
     }
 
     private static let iconSize = NSSize(width: 16, height: 16)
@@ -130,6 +136,28 @@ final class FileItemMenu: NSObject, NSMenuDelegate, @preconcurrency NSSharingSer
         let other = NSMenuItem(title: "Other\u{2026}", action: #selector(chooseOther), keyEquivalent: "")
         other.target = self
         menu.addItem(other)
+    }
+
+    /// The services for the file, which AppKit has only a deprecated call for: its replacement,
+    /// `NSSharingServicePicker.standardShareMenuItem`, is one item that opens a picker panel.
+    private static func sharingServices(for url: URL) -> [NSSharingService] {
+        NSSharingService.sharingServices(forItems: [url])
+    }
+
+    private func fillShare(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let found = services ?? Self.sharingServices(for: item.url)
+        services = found
+        for service in found {
+            let entry = NSMenuItem(title: service.menuItemTitle, action: #selector(share(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = service
+            entry.image = menuIcon(service.image)
+            menu.addItem(entry)
+        }
+        if found.isEmpty {
+            menu.addItem(withTitle: "No Sharing Options", action: nil, keyEquivalent: "").isEnabled = false
+        }
     }
 
     // MARK: Actions
@@ -191,16 +219,22 @@ final class FileItemMenu: NSObject, NSMenuDelegate, @preconcurrency NSSharingSer
         coordinator?.copyPath(current)
     }
 
+    @objc private func share(_ sender: NSMenuItem) {
+        guard let service = sender.representedObject as? NSSharingService else { return }
+        let url = current.url
+        guard service.canPerform(withItems: [url]) else { return }
+        service.delegate = self
+        Log.write("share: \"\(url.lastPathComponent)\" with \(service.menuItemTitle)")
+        // After the menu has closed, so the service's window isn't opened under it.
+        DispatchQueue.main.async { service.perform(withItems: [url]) }
+    }
+
     @objc private func removeFromFence() {
         guard let fenceID else { return }
         coordinator?.removeItem(item.id, from: fenceID)
     }
 
     // MARK: Sharing
-
-    func sharingServicePicker(_ picker: NSSharingServicePicker, delegateFor sharingService: NSSharingService) -> NSSharingServiceDelegate? {
-        self
-    }
 
     /// Services that show a popover or window point it at the item's tile.
     func sharingService(_ service: NSSharingService, sourceFrameOnScreenForShareItem item: Any) -> NSRect {
